@@ -5,177 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Fuga do Museu</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:wght@400;600&display=swap">
-<style>
-:root{--bg:#e9ebef;--fg:#1c1d26;--card:#fbfbfd;--mut:#5d6272;--ln:#cbcfd8;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101218;--fg:#e8e9ee;--card:#1a1d26;--mut:#9a9fb0;--ln:#2f3342}}
-:root[data-theme="dark"]{--bg:#101218;--fg:#e8e9ee;--card:#1a1d26;--mut:#9a9fb0;--ln:#2f3342}
-html{scroll-padding-top:env(safe-area-inset-top,0px)}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.55 Newsreader,Georgia,serif}
-main{max-width:1080px;margin:0 auto;padding:18px}
-h1{margin:0;font-size:32px;font-weight:600;letter-spacing:-.01em}
-.sub{margin:2px 0 16px;color:var(--mut)}
-.wrap{display:grid;grid-template-columns:minmax(0,660px) 1fr;gap:18px;align-items:start}
-@media(max-width:820px){.wrap{grid-template-columns:1fr}}
-canvas{width:100%;height:auto;display:block;border:1px solid var(--ln);border-radius:4px;background:#2b2940}
-aside{display:grid;gap:14px}
-.card{background:var(--card);border:1px solid var(--ln);border-radius:4px}
-.card>div{padding:12px 16px}
-.card>div+div{border-top:1px solid var(--ln)}
-small{display:block;margin-top:8px;color:var(--mut);font-size:14px;line-height:1.45}
-.fsm{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
-.fsm b{padding:2px 12px;border-radius:99px;border:1px solid var(--ln);font-weight:600;font-size:15px}
-kbd{border:1px solid var(--ln);border-radius:3px;padding:0 5px;font:13px ui-monospace,monospace}
-.pad{display:grid;grid-template-columns:repeat(3,58px);gap:6px;justify-content:center}
-.pad button{height:48px;font:20px Newsreader,Georgia,serif;border:1px solid var(--ln);border-radius:4px;background:var(--card);color:var(--fg);cursor:pointer}
-.pad button:active{transform:scale(.95)}
-.pad button:focus-visible{outline:2px solid #1d7fe0;outline-offset:2px}
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
 <h1>Fuga do Museu</h1>
-<p class="sub">Roube a relíquia e chegue à saída. O guarda decide com uma máquina de estados e caminha com A*.</p>
+<p class="sub">Você controla o supervilão 🦹: pegue a relíquia e escape. Dois guardas patrulham, perseguem e investigam.</p>
 <div class="wrap">
 <canvas id="cv"></canvas>
 <aside>
 <div class="card">
 <div id="hud"></div>
-<div><div class="fsm"><b>Patrulha</b><b>Perseguição</b><b>Busca</b></div><div id="ai"></div></div>
+
 </div>
 <div class="pad">
-<button data-k="v" title="Ver a IA (V)" aria-label="Ver a IA">👁</button><button data-m="0" aria-label="Cima">↑</button><button data-k="r" title="Reiniciar (R)" aria-label="Reiniciar">↺</button>
+<button data-m="0" aria-label="Cima">↑</button><button data-k="r" title="Reiniciar (R)" aria-label="Reiniciar">↺</button>
 <button data-m="2" aria-label="Esquerda">←</button><button data-k=" " title="Esperar (Espaço)" aria-label="Esperar">⏸</button><button data-m="3" aria-label="Direita">→</button>
 <i></i><button data-m="1" aria-label="Baixo">↓</button><i></i>
 </div>
 </aside>
 </div>
 </main>
-<script>
-// ---------- Mapa (linha, coluna). # = parede ----------
-const MAP=[
-"###############",
-"#.............#",
-"#.###.###.###.#",
-"#.#....#....#.#",
-"#.#.##...##.#.#",
-"#....#.R.#....#",
-"#.#.##...##.#.#",
-"#.#....#....#.#",
-"#P###.###.###.#",
-"#...........E#",
-"###############"];
-const H=MAP.length,W=MAP[0].length,T=44;
-const START=[8,1],RELIC=[5,7],EXIT=[9,13],PT=[[3,5],[7,9]]; // PT = pontos de patrulha A e B
-const NAMES=['Patrulha','Perseguição','Busca'],COL=['#2f9e6e','#e5484d','#e8a317'];
-const D=[[-1,0],[1,0],[0,-1],[0,1]],FF='Newsreader,Georgia,serif';
-const $=id=>document.getElementById(id),cv=$('cv'),x=cv.getContext('2d');
-cv.width=W*T*2;cv.height=H*T*2;x.scale(2,2);x.textAlign='center';x.textBaseline='middle';
-const wall=(r,c)=>MAP[r][c]=='#',eq=(a,b)=>a[0]==b[0]&&a[1]==b[1];
-let S,dbg=false;
-
-// ---------- Visão: 4 direções em linha reta até a primeira parede ----------
-function los(g){const v=[g];for(const[a,b]of D){let r=g[0]+a,c=g[1]+b;while(!wall(r,c)){v.push([r,c]);r+=a;c+=b}}return v}
-
-// ---------- A*: f = g (custo real) + h (distância de Manhattan) ----------
-function astar(a,b){
- const h=(r,c)=>Math.abs(r-b[0])+Math.abs(c-b[1]),best={},done=new Set(),ex=[];
- const open=[{r:a[0],c:a[1],g:0,f:h(a[0],a[1]),p:null}];
- while(open.length){
-  open.sort((m,n)=>m.f-n.f||n.g-m.g);
-  const n=open.shift(),k=n.r*W+n.c;
-  if(done.has(k))continue;
-  done.add(k);ex.push([n.r,n.c]);
-  if(n.r==b[0]&&n.c==b[1]){const path=[];for(let q=n;q;q=q.p)path.unshift([q.r,q.c]);return{path,ex}}
-  for(const[dr,dc]of D){
-   const r=n.r+dr,c=n.c+dc;if(wall(r,c))continue;
-   const g=n.g+1,kk=r*W+c;
-   if(g<(best[kk]??1e9)){best[kk]=g;open.push({r,c,g,f:g+h(r,c),p:n})}
-  }
- }
- return{path:[a],ex}
-}
-
-// ---------- Máquina de estados do guarda: 0 patrulha, 1 perseguição, 2 busca ----------
-function think(){
- const G=S.g,P=S.p,sees=los(G).some(t=>eq(t,P));
- if(sees){S.st=1;S.seen=[...P]}            // avistou: persegue e guarda onde viu
- else if(S.st==1)S.st=2;                    // perdeu de vista: busca
- else if(S.st==2&&eq(G,S.seen))S.st=0;      // chegou lá sem achar: volta a patrulhar
- if(S.st==0&&eq(G,PT[S.pi]))S.pi=1-S.pi;    // chegou ao ponto: vai ao outro
- S.tgt=S.st==1?P:S.st==2?S.seen:PT[S.pi];
- const r=astar(G,S.tgt);S.path=r.path;S.ex=r.ex;
-}
-function guardTurn(){
- think();
- if(S.path.length>1){S.g=S.path[1];S.path.shift()}      // uma casa por turno
- if(Math.abs(S.g[0]-S.p[0])+Math.abs(S.g[1]-S.p[1])<2)S.over=-1; // casa vizinha: capturado
-}
-
-// ---------- Turnos ----------
-function step(){
- if(S.over)return;
- S.turn++;
- if(eq(S.p,EXIT)){if(S.has){S.over=1;return draw()}S.msg='A saída só abre com a relíquia.'}
- guardTurn();draw();
-}
-function go(m){
- if(S.over)return;
- const r=S.p[0]+D[m][0],c=S.p[1]+D[m][1];
- if(wall(r,c))return;
- S.msg='';S.p=[r,c];
- if(!S.has&&eq(S.p,RELIC)){S.has=true;S.msg='Relíquia roubada! Corra para a saída 🚪.'}
- step();
-}
-function act(k){if(k=='v'){dbg=!dbg;draw()}else if(k=='r')init();else{S.msg='';step()}}
-function init(){
- S={p:[...START],g:[...PT[0]],st:0,pi:1,seen:null,tgt:PT[1],path:[],ex:[],has:false,turn:0,over:0,msg:''};
- think();draw();
-}
-
-// ---------- Desenho ----------
-const cell=(r,c,f)=>{x.fillStyle=f;x.fillRect(c*T,r*T,T,T)};
-const em=(ch,r,c,s=30,dx=0,dy=0)=>{x.font=s+'px serif';x.fillText(ch,c*T+T/2+dx,r*T+T/2+dy)};
-function draw(){
- for(let r=0;r<H;r++)for(let c=0;c<W;c++){
-  if(wall(r,c)){cell(r,c,'#2b2940');x.fillStyle='#383554';x.fillRect(c*T+3,r*T+3,T-6,T-6)}
-  else cell(r,c,(r+c)%2?'#cdd3da':'#c4cbd3');
- }
- cell(EXIT[0],EXIT[1],'#a9d8bd');
- for(const[r,c]of los(S.g))cell(r,c,'rgba(229,72,77,.3)'); // zona vista pelo guarda
- if(dbg){
-  S.ex.forEach(([r,c])=>cell(r,c,'rgba(60,120,255,.2)'));  // nós explorados pelo A*
-  x.lineWidth=5;x.lineJoin='round';x.strokeStyle='#1d7fe0';x.beginPath();
-  S.path.forEach(([r,c],i)=>x[i?'lineTo':'moveTo'](c*T+T/2,r*T+T/2));x.stroke(); // rota
-  x.strokeStyle=COL[S.st];x.lineWidth=4;x.beginPath();x.arc(S.tgt[1]*T+T/2,S.tgt[0]*T+T/2,T*.38,0,7);x.stroke(); // destino
-  x.fillStyle='#1d7fe0';x.font='600 14px '+FF;PT.forEach(([r,c],i)=>x.fillText('AB'[i],c*T+9,r*T+10));
- }
- em('🚪',EXIT[0],EXIT[1]);
- if(!S.has)em('🏺',RELIC[0],RELIC[1]);
- x.strokeStyle=COL[S.st];x.lineWidth=4;x.beginPath();x.arc(S.g[1]*T+T/2,S.g[0]*T+T/2,T*.44,0,7);x.stroke();
- em('💂',S.g[0],S.g[1]);
- if(S.st)em(S.st==1?'❗':'❓',S.g[0],S.g[1],20,14,-18);
- em('🥷',S.p[0],S.p[1]);
- if(S.has)em('🏺',S.p[0],S.p[1],16,13,-13);
- if(S.over){
-  const w=W*T,h=H*T;x.fillStyle='rgba(8,8,16,.68)';x.fillRect(0,0,w,h);
-  x.fillStyle='#fff';x.font='600 44px '+FF;x.fillText(S.over>0?'🏆 Você escapou!':'🚨 Capturado!',w/2,h/2-16);
-  x.font='22px '+FF;x.fillText('Turnos: '+S.turn+'. Pressione R para jogar de novo.',w/2,h/2+32);
- }
- $('hud').innerHTML=`Turno <b>${S.turn}</b><br>Relíquia: <b>${S.has?'na mochila':'ainda no museu'}</b><br>${S.msg||(S.has?'Leve a relíquia até a saída 🚪.':'Pegue a relíquia 🏺 no salão central.')}<small>Setas ou WASD movem. <kbd>Espaço</kbd> espera um turno. <kbd>V</kbd> mostra a IA. <kbd>R</kbd> reinicia. A zona vermelha é o que o guarda enxerga agora.</small>`;
- document.querySelectorAll('.fsm b').forEach((b,i)=>{const on=i==S.st;b.style.background=on?COL[i]:'';b.style.color=on?'#fff':'';b.style.borderColor=on?COL[i]:''});
- const tn=S.st==1?'jogador':S.st==2?'última posição vista':'ponto de patrulha '+'AB'[S.pi];
- $('ai').innerHTML=dbg?`<b>Estado:</b> ${NAMES[S.st]}<br><b>Destino:</b> ${tn} (linha ${S.tgt[0]}, coluna ${S.tgt[1]})<br><b>Rota A*:</b> ${Math.max(S.path.length-1,0)} passos, ${S.ex.length} nós explorados<small>Avistou o jogador: Perseguição. Perdeu de vista: Busca. Chegou ao último ponto visto sem achar ninguém: Patrulha. No mapa, azul claro são os nós que o A* explorou, a linha azul é a rota e o círculo marca o destino.</small>`:'<small>Pressione <kbd>V</kbd> para ver estado, destino e rota do guarda.</small>';
-}
-
-addEventListener('keydown',e=>{
- if(e.ctrlKey||e.metaKey||e.altKey)return;
- const k=e.key.toLowerCase(),m={arrowup:0,w:0,arrowdown:1,s:1,arrowleft:2,a:2,arrowright:3,d:3}[k];
- if(m!==undefined){e.preventDefault();go(m)}
- else if(k==' '||k=='v'||k=='r'){e.preventDefault();act(k)}
-});
-document.querySelector('.pad').onclick=e=>{const b=e.target.closest('button');if(b){b.dataset.m?go(+b.dataset.m):act(b.dataset.k);b.blur()}};
-init();
-</script>
+<script src="game.js"></script>
 </body>
 </html>
